@@ -41,7 +41,7 @@
 ## 赞赏支持
 
 <p align="center">
-  <img src="assets/wechat-donate.png" width="300" alt="微信赞赏码" />
+  <img src="assets/wechat-donate1.png" width="300" alt="微信赞赏码" />
 </p>
 
 <p align="center">微信扫码赞赏</p>
