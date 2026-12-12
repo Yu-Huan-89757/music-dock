@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 纯黑底：WebView 加载完成前不要闪一下白屏。
+         基类用 NoActionBar：framework 里没有 Theme.Material.NoTitleBar，
+         只有 Theme.Material.NoActionBar（NoTitleBar 是 AppCompat 的叫法）。 -->
+    <style name="Theme.MusicDock" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF070908</item>
+        <item name="android:navigationBarColor">#FF070908</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

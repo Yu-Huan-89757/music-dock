@@ -1,0 +1,23 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+data/
+downloads/
+*.log
+.DS_Store
+
+# Android：构建产物与签名材料绝不入库
+android/.gradle/
+android/local.properties
+android/keystore.properties
+android/*.jks
+android/app/build/
+android/app/src/main/python/
+android/app/src/main/assets/web/
+*.apk
+*.aab
