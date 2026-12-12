@@ -1,0 +1,109 @@
+package com.ruic.musicdock
+
+import android.app.PendingIntent
+import android.content.Intent
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+
+/**
+ * Media3 的播放服务。
+ *
+ * 它把播放器挂到系统媒体会话上，锁屏、通知栏、蓝牙耳机按键、车机都通过
+ * 这个会话控制播放——这是 WebView 里的 `<audio>` 做不到的部分。
+ *
+ * 播放进度每 500ms 通过 [PlaybackBridge.pushState] 回推给 JS，
+ * 前端只维护一份播放器 UI，桌面和手机共用。
+ */
+class PlaybackService : MediaSessionService() {
+
+    private var player: ExoPlayer? = null
+    private var session: MediaSession? = null
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            val current = player
+            if (current != null) {
+                PlaybackBridge.pushState(
+                    event = "timeupdate",
+                    positionMs = current.currentPosition.coerceAtLeast(0),
+                    durationMs = current.duration.coerceAtLeast(0),
+                    playing = current.isPlaying,
+                )
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val exo = ExoPlayer.Builder(this).build()
+        player = exo
+        // 点通知栏的媒体卡片时把应用带回前台。MainActivity 是 singleTask，
+        // onNewIntent 里会走就绪检测，不会重复启动服务或打断当前播放。
+        val openApp = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        session = MediaSession.Builder(this, exo)
+            .setSessionActivity(openApp)
+            .build()
+
+        exo.addListener(
+            object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    // 队列播到最后一首结束时才通知前端收起播放器；
+                    // 中间曲目结束会由 onMediaItemTransition 自动切到下一首。
+                    if (
+                        playbackState == Player.STATE_ENDED &&
+                        exo.repeatMode != Player.REPEAT_MODE_ONE &&
+                        !exo.hasNextMediaItem()
+                    ) {
+                        PlaybackBridge.pushState(
+                            event = "ended",
+                            positionMs = 0,
+                            durationMs = exo.duration.coerceAtLeast(0),
+                            playing = false,
+                        )
+                    }
+                }
+
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    // 通知栏/锁屏点了上一曲/下一曲，或自动续播切歌时，
+                    // 把新曲目同步回前端迷你播放器。
+                    val index = exo.currentMediaItemIndex
+                    val meta = mediaItem?.mediaMetadata
+                    PlaybackBridge.pushTrackChange(
+                        index = index,
+                        title = meta?.title?.toString().orEmpty(),
+                        artist = meta?.artist?.toString().orEmpty(),
+                        cover = meta?.artworkUri?.toString().orEmpty(),
+                    )
+                }
+            },
+        )
+        handler.post(ticker)
+    }
+
+    override fun onGetSession(
+        controllerInfo: MediaSession.ControllerInfo
+    ): MediaSession? = session
+
+    override fun onDestroy() {
+        handler.removeCallbacks(ticker)
+        session?.release()
+        session = null
+        player?.release()
+        player = null
+        super.onDestroy()
+    }
+}

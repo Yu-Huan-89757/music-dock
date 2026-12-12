@@ -1,0 +1,20 @@
+{
+  "name": "音乐坞 MusicDock",
+  "short_name": "音乐坞",
+  "description": "本地优先的多音源音乐搜索与下载工作台",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#070908",
+  "theme_color": "#070908",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/static/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
