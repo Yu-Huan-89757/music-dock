@@ -210,6 +210,13 @@
               </span>
               <input type="checkbox" id="mirrorToggle" class="switch">
             </label>
+            <label class="switch-field" id="autoExportField" hidden>
+              <span>
+                <strong>自动放入系统曲库</strong>
+                <small>下载完成后把文件移到系统音乐库（Music/MusicDock），其它音乐 App 能直接扫描到；App 和其它播放器共用同一份文件，不占双倍空间。</small>
+              </span>
+              <input type="checkbox" id="autoExportToggle" class="switch">
+            </label>
             <div class="form-actions">
               <button class="btn btn-primary" type="submit">保存设置</button>
               <span class="mono" id="versionText"></span>
@@ -218,7 +225,7 @@
 
           <aside class="settings-aside">
             <h2>系统曲库</h2>
-            <p>导出会把歌<strong>复制</strong>一份到手机的系统音乐库，其它播放器才看得见。导完会有两份文件（App 里一份、系统曲库一份），删歌时两边一起删。</p>
+            <p>下载完成后歌曲会自动<strong>移入</strong>手机的系统音乐库（Music/MusicDock），其它音乐 App 直接扫描得到；App 和其它播放器共用<strong>同一份文件</strong>，不占双倍空间。卸载 App 时这些歌曲也会一起清掉。</p>
             <div class="export-panel">
               <div class="export-stat">
                 <strong id="exportedCount">0</strong>

@@ -570,6 +570,7 @@ async function loadSettings() {
     $("#saveDir").value = settings.save_dir;
     $("#concurrency").value = String(settings.concurrency);
     $("#mirrorToggle").checked = settings.mirror_enabled;
+    $("#autoExportToggle").checked = settings.auto_export !== false;
     const quality = localStorage.getItem("musicdock.quality");
     state.quality = quality || settings.quality_pref || "lossless";
     $("#qualitySelect").value = state.quality;
@@ -602,8 +603,9 @@ async function loadEnvironment() {
     }
     // 桌面端没有 MediaStore，导出按钮留着但要说清为什么点了没反应
     $("#exportAllBtn").disabled = info.platform !== "android";
+    $("#autoExportField").hidden = info.platform !== "android";
     $("#exportHint").textContent = info.platform === "android"
-      ? "导出会复制到系统音乐库；卸载 App 时这些副本也会一起清掉。"
+      ? "导出/下载完成都会移入系统音乐库（共用同一份文件）；卸载 App 时这些条目也会一起清掉。"
       : "当前是桌面浏览器，导出到系统曲库只在 Android App 里可用。";
   } catch (error) {
     $("#exportHint").textContent = `环境信息读取失败：${error.message}`;
@@ -2516,6 +2518,7 @@ async function saveSettings(event) {
         save_dir: $("#saveDir").value.trim(),
         concurrency: Number($("#concurrency").value),
         mirror_enabled: $("#mirrorToggle").checked,
+        auto_export: $("#autoExportToggle").checked,
         quality_pref: $("#defaultQuality").value,
       }),
     });

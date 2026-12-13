@@ -84,6 +84,7 @@ class SettingsUpdate(BaseModel):
     concurrency: int | None = Field(default=None, ge=1, le=4)
     mirror_enabled: bool | None = None
     quality_pref: str | None = None
+    auto_export: bool | None = None
 
 
 @asynccontextmanager
@@ -390,7 +391,7 @@ def create_app() -> FastAPI:
         if not item:
             raise HTTPException(status_code=404, detail="记录不存在")
         if delete_file:
-            # 导出过的歌在系统曲库里还有一份；不删掉的话「删了还在」会被当成 bug。
+            # 移入系统曲库的歌，文件本体就在系统曲库；删 MediaStore 条目 = 删文件。
             # 删不掉不影响删本地文件，只是系统曲库会留个孤儿条目。
             mediastore.remove(str(item.get("mediastore_uri") or ""))
             path = Path(item["path"])
@@ -455,17 +456,24 @@ def create_app() -> FastAPI:
 
     @app.post("/api/library/{item_id}/export")
     async def library_export(request: Request, item_id: int):
-        """导出到系统音乐库。
+        """移入系统音乐库（移动语义，磁盘只保留一份）。
 
         Python 和 Kotlin 在同一个进程里，所以这里直接调桥写 MediaStore，
-        不用前端再回传一次；导完顺手记账，避免曲库和系统曲库各说一套。
+        不用前端再回传一次；移完顺手记账（新路径 + 歌词入库），
+        App 自己的播放也改走系统曲库里的那份文件。
         """
         library: Library = request.app.state.library
         item = library.get(item_id)
         if not item:
             raise HTTPException(status_code=404, detail="记录不存在")
+        if item.get("exported"):
+            return {
+                "item": item,
+                "uri": str(item.get("mediastore_uri") or ""),
+                "exported": library.exported_count(),
+            }
         try:
-            uri = mediastore.export(
+            uri, data_path = mediastore.move(
                 Path(item["path"]),
                 title=str(item["title"]),
                 artists=list(item["artists"]),
@@ -473,19 +481,22 @@ def create_app() -> FastAPI:
             )
         except mediastore.ExportError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
-        updated = library.mark_exported(item_id, uri)
+        lyrics_text = _read_lrc_text(Path(item["path"]))
+        updated = library.mark_exported(
+            item_id, uri, path=Path(data_path), lyrics_text=lyrics_text or None
+        )
         return {"item": updated, "uri": uri, "exported": library.exported_count()}
 
     @app.post("/api/library/export-all")
     async def library_export_all(request: Request):
-        """批量导出：逐首写系统曲库，单首失败不影响其它，最后统一汇报。"""
+        """批量移入系统曲库：逐首处理，单首失败不影响其它，最后统一汇报。"""
         library: Library = request.app.state.library
         pending = [item for item in library.list(limit=1000) if not item.get("exported")]
         done: list[int] = []
         failed: list[dict[str, Any]] = []
         for item in pending:
             try:
-                uri = mediastore.export(
+                uri, data_path = mediastore.move(
                     Path(item["path"]),
                     title=str(item["title"]),
                     artists=list(item["artists"]),
@@ -494,7 +505,10 @@ def create_app() -> FastAPI:
             except mediastore.ExportError as exc:
                 failed.append({"id": item["id"], "title": item["title"], "error": str(exc)})
                 continue
-            library.mark_exported(int(item["id"]), uri)
+            lyrics_text = _read_lrc_text(Path(item["path"]))
+            library.mark_exported(
+                int(item["id"]), uri, path=Path(data_path), lyrics_text=lyrics_text or None
+            )
             done.append(int(item["id"]))
         return {
             "exported": len(done),
@@ -508,6 +522,10 @@ def create_app() -> FastAPI:
         item = library.get(item_id)
         if not item:
             raise HTTPException(status_code=404, detail="记录不存在")
+        # 文件移进系统曲库后 .lrc 伴生文件跟不过去，所以下载/移入时会把歌词存进库
+        stored = str(item.get("lyrics_text") or "")
+        if stored.strip():
+            return {"lrc": stored, "source": "下载时保存", "matched": False}
         path = Path(item["path"])
         lrc = ""
         source = ""
@@ -639,6 +657,7 @@ def create_app() -> FastAPI:
             "concurrency": int(values.get("concurrency", "2") or 2),
             "mirror_enabled": mirrors.mirror_available(),
             "quality_pref": values.get("quality_pref", "lossless"),
+            "auto_export": values.get("auto_export", "1") == "1",
             "music_dir": str(MUSIC_DIR),
             "version": __version__,
         }
@@ -668,6 +687,8 @@ def create_app() -> FastAPI:
             if payload.quality_pref not in {"lossless", "best", "standard"}:
                 raise HTTPException(status_code=400, detail="未知的音质偏好")
             updates["quality_pref"] = payload.quality_pref
+        if payload.auto_export is not None:
+            updates["auto_export"] = "1" if payload.auto_export else "0"
         library.save_settings(updates)
         values = library.settings()
         return {
@@ -675,10 +696,22 @@ def create_app() -> FastAPI:
             "concurrency": int(values.get("concurrency", "2") or 2),
             "mirror_enabled": mirrors.mirror_available(),
             "quality_pref": values.get("quality_pref", "lossless"),
+            "auto_export": values.get("auto_export", "1") == "1",
             "restart_required": payload.concurrency is not None,
         }
 
     return app
+
+
+def _read_lrc_text(audio_path: Path) -> str:
+    """读音频同名的 .lrc 伴生文件；没有就返回空串。"""
+    lrc_path = audio_path.with_suffix(".lrc")
+    if not lrc_path.is_file():
+        return ""
+    try:
+        return lrc_path.read_text(encoding="utf-8")
+    except OSError:
+        return ""
 
 
 def _sse(event: dict[str, Any]) -> str:

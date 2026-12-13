@@ -14,6 +14,7 @@ import mimetypes
 from pathlib import Path
 
 from .netinfo import is_android
+from .platform_utils import remove_file
 
 _BRIDGE_CLASS = "com.ruic.musicdock.MusicDockBridge"
 
@@ -84,6 +85,51 @@ def export(
     if not text:
         raise ExportError("系统曲库没有返回记录地址，导出可能没成功")
     return text
+
+
+def move(
+    path: Path, *, title: str, artists: list[str], album: str = ""
+) -> tuple[str, str]:
+    """把文件**移动**进系统曲库，返回 (content:// URI, 真实路径)。
+
+    与 :func:`export` 的复制语义不同，move 保证磁盘上最终只有一份：
+    复制成功后删掉源文件；源文件删不掉（比如正在播放）就回滚——
+    删掉刚写进系统曲库的条目再抛错，避免留下两份。
+    """
+    bridge = _bridge()
+    if bridge is None:
+        raise ExportError(
+            "当前运行环境不支持系统音乐库；这个功能只在 Android App 里可用。"
+        )
+    if not path.is_file():
+        raise ExportError("音频文件不存在，可能已被移动或删除")
+
+    artist_text = "、".join(a for a in artists if a) or "未知艺术家"
+    try:
+        raw = str(
+            bridge.exportAudioDetailed(
+                str(path), title or "未知曲目", artist_text, album or "", mime_for(path)
+            )
+        )
+    except Exception as exc:
+        raise ExportError(f"写入系统曲库失败：{exc}") from exc
+
+    lines = raw.splitlines()
+    if len(lines) < 2 or not lines[0].startswith("content://") or not lines[1]:
+        raise ExportError("系统曲库没有返回文件路径，移动可能没成功")
+    uri, data_path = lines[0], lines[1]
+
+    try:
+        remove_file(path)
+    except OSError as exc:
+        # 删不掉源文件就回滚系统曲库条目，宁可留在 App 目录也别占双倍空间
+        try:
+            remove(uri)
+        except Exception:
+            pass
+        raise ExportError(f"文件正在被占用，无法移动到系统曲库：{exc}") from exc
+
+    return uri, data_path
 
 
 def remove(uri: str) -> bool:

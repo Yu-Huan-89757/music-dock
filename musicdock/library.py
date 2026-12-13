@@ -41,12 +41,14 @@ _DEFAULT_SETTINGS = {
     "concurrency": "2",
     "mirror_enabled": "1",
     "quality_pref": "lossless",
+    "auto_export": "1",
 }
 
 # 后加的列：老库靠 PRAGMA 检查后 ALTER，不动已有数据
 _MIGRATIONS = {
     "exported": "INTEGER DEFAULT 0",
     "mediastore_uri": "TEXT",
+    "lyrics_text": "TEXT",
 }
 
 
@@ -159,13 +161,35 @@ class Library:
             conn.commit()
         return item
 
-    def mark_exported(self, item_id: int, uri: str = "") -> dict[str, Any] | None:
-        """记录「已导出到系统音乐库」，uri 用于之后在系统曲库里定位同一首。"""
+    def mark_exported(
+        self,
+        item_id: int,
+        uri: str = "",
+        *,
+        path: Path | None = None,
+        lyrics_text: str | None = None,
+    ) -> dict[str, Any] | None:
+        """记录「已放进系统音乐库」。
+
+        文件被移进系统曲库后，App 自己的播放/歌词也走同一份文件，
+        所以这里要把新的真实路径一起记下来；歌词顺手存进库里，
+        避免移动后找不到原来的 .lrc 伴生文件。
+        """
         with self._connect() as conn:
             conn.execute(
                 "UPDATE downloads SET exported = 1, mediastore_uri = ? WHERE id = ?",
                 (uri or None, item_id),
             )
+            if path is not None:
+                conn.execute(
+                    "UPDATE downloads SET path = ? WHERE id = ?",
+                    (str(path), item_id),
+                )
+            if lyrics_text is not None:
+                conn.execute(
+                    "UPDATE downloads SET lyrics_text = ?, lyrics = ? WHERE id = ?",
+                    (lyrics_text or None, 1 if lyrics_text.strip() else 0, item_id),
+                )
             conn.commit()
         return self.get(item_id)
 

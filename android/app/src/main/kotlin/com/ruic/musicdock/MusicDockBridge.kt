@@ -58,8 +58,14 @@ object MusicDockBridge {
      * 3. 全程不申请存储权限——Android 10 起，应用往 MediaStore 写自己创建的
      *    文件不需要权限，卸载时系统会一起清掉。
      */
+    /**
+     * 导出后返回「content:// URI\n真实文件路径」两行。
+     *
+     * 真实路径（DATA 列）给 Python 侧用：App 是这个 MediaStore 条目的属主，
+     * Android 10 起可以直接按路径读写自己贡献的媒体文件，播放/打标签都不用绕流。
+     */
     @JvmStatic
-    fun exportAudio(
+    fun exportAudioDetailed(
         path: String,
         title: String,
         artist: String,
@@ -93,27 +99,46 @@ object MusicDockBridge {
             put(MediaStore.Audio.Media.IS_MUSIC, 1)
         }
 
+        val target: Uri
         if (existing != null) {
-            val target = ContentUris.withAppendedId(collection, existing)
+            target = ContentUris.withAppendedId(collection, existing)
             resolver.update(target, values, null, null)
-            return target.toString()
+        } else {
+            values.put(MediaStore.Audio.Media.IS_PENDING, 1)
+            val created = resolver.insert(collection, values)
+                ?: throw IllegalStateException("系统曲库拒绝了写入")
+            try {
+                resolver.openOutputStream(created)?.use { output ->
+                    source.inputStream().use { input -> input.copyTo(output) }
+                } ?: throw IllegalStateException("无法打开系统曲库输出流")
+            } catch (error: Exception) {
+                resolver.delete(created, null, null)
+                throw error
+            }
+            val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
+            resolver.update(created, done, null, null)
+            target = created
         }
 
-        values.put(MediaStore.Audio.Media.IS_PENDING, 1)
-        val created = resolver.insert(collection, values)
-            ?: throw IllegalStateException("系统曲库拒绝了写入")
-        try {
-            resolver.openOutputStream(created)?.use { output ->
-                source.inputStream().use { input -> input.copyTo(output) }
-            } ?: throw IllegalStateException("无法打开系统曲库输出流")
-        } catch (error: Exception) {
-            resolver.delete(created, null, null)
-            throw error
-        }
-        val done = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
-        resolver.update(created, done, null, null)
-        return created.toString()
+        val dataPath = resolver.query(
+            target,
+            arrayOf(MediaStore.Audio.Media.DATA),
+            null,
+            null,
+            null,
+        )?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: ""
+
+        return "${target}\n$dataPath"
     }
+
+    @JvmStatic
+    fun exportAudio(
+        path: String,
+        title: String,
+        artist: String,
+        album: String,
+        mime: String,
+    ): String = exportAudioDetailed(path, title, artist, album, mime).lineSequence().first().orEmpty()
 
     /** 删除导出的副本；删不掉返回 false，不影响本地文件。 */
     @JvmStatic

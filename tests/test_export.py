@@ -79,10 +79,11 @@ def test_export_endpoint_marks_library(tmp_path: Path, monkeypatch):
     library = Library(tmp_path / "lib.db")
     item_id = _seed(library, tmp_path)
 
-    def fake_export(path, *, title, artists, album=""):
-        return "content://media/external/audio/9"
+    def fake_move(path, *, title, artists, album=""):
+        # 移动语义：返回 (uri, 系统曲库里的真实路径)，源文件视作已删除
+        return "content://media/external/audio/9", "/storage/emulated/0/Music/MusicDock/song.mp3"
 
-    monkeypatch.setattr(mediastore, "export", fake_export)
+    monkeypatch.setattr(mediastore, "move", fake_move)
 
     app = create_app()
     with TestClient(app) as client:

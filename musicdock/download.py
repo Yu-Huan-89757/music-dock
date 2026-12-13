@@ -337,12 +337,61 @@ class DownloadManager:
             provider=target.provider,
             lyrics=bool(lrc.strip()),
         )
-        job.path = str(final_path)
+
+        # Android 上默认把文件移进系统曲库（Music/MusicDock）：
+        # 磁盘上只留一份，其它音乐 App 立刻能扫到；失败不影响下载结果。
+        moved = await self._auto_export(item, job, final_path, lrc)
+        if moved:
+            item = moved
+
+        job.path = str(item.get("path") or final_path)
         job.status = "done"
         job.finished_at = time.time()
         job.speed = 0.0
         self._emit({"type": "job", "job": job.to_dict()})
         self._emit({"type": "library", "item": item})
+
+    async def _auto_export(
+        self,
+        item: dict[str, Any],
+        job: DownloadJob,
+        final_path: Path,
+        lrc: str,
+    ) -> dict[str, Any] | None:
+        """把刚下载完的文件移进系统曲库，返回更新后的曲库记录。
+
+        - 仅 Android 生效，设置 `auto_export`（默认开）可以关掉；
+        - 移动语义：App 和其它音乐 App 共用同一份文件，不占双倍空间；
+        - 失败只记日志，文件留在 App 目录，可在曲库里手动导出。
+        """
+        try:
+            if self.library.settings().get("auto_export", "1") != "1":
+                return None
+            from . import mediastore
+
+            if not mediastore.available():
+                return None
+            uri, data_path = await asyncio.to_thread(
+                mediastore.move,
+                final_path,
+                title=job.track.title,
+                artists=job.track.artists,
+                album=job.track.album or "",
+            )
+            updated = self.library.mark_exported(
+                int(item["id"]), uri, path=Path(data_path), lyrics_text=lrc
+            )
+            print(
+                f"[export] 已移入系统曲库：{job.track.title} -> {data_path}",
+                flush=True,
+            )
+            return updated
+        except Exception as exc:  # 导出失败不该连累下载完成
+            print(
+                f"[export] 移入系统曲库失败（{job.track.title}）：{exc}",
+                flush=True,
+            )
+            return None
 
     async def _stream_to_file(
         self, job: DownloadJob, target: AudioTarget, part_path: Path
