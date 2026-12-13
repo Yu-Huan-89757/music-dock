@@ -44,11 +44,28 @@ class MainActivity : ComponentActivity() {
     private val notificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
 
+    /** 读取公共音频集合的权限：卸载重装后，之前放进系统曲库的歌会失去属主关联，没有它播不出来。 */
+    private val audioReadPermission =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private fun ensureAudioReadPermission() {
+        val permission = if (Build.VERSION.SDK_INT >= 33) {
+            "android.permission.READ_MEDIA_AUDIO"
+        } else {
+            "android.permission.READ_EXTERNAL_STORAGE"
+        }
+        if (checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            audioReadPermission.launch(permission)
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // targetSdk 35 强制 edge-to-edge，必须显式开启
         enableEdgeToEdge()
+
+        ensureAudioReadPermission()
 
         // 调试包开 WebView 远程调试（chrome://inspect），发布包保持关闭
         if (applicationInfo.packageName.endsWith(".debug")) {

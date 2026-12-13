@@ -56,6 +56,24 @@ class PlaybackService : MediaSessionService() {
         )
         session = MediaSession.Builder(this, exo)
             .setSessionActivity(openApp)
+            .setCallback(
+                object : MediaSession.Callback {
+                    // Android 13+ 的锁屏/系统媒体面板按连接时声明的命令决定按钮是否可用。
+                    // AcceptedResultBuilder 会把播放器当前可用的全部命令显式写进连接结果，
+                    // 避免个别 ROM 因默认声明缺失让锁屏按钮看起来「点了没反应」。
+                    override fun onConnect(
+                        session: MediaSession,
+                        controller: MediaSession.ControllerInfo,
+                    ): MediaSession.ConnectionResult =
+                        MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                            .setAvailablePlayerCommands(
+                                Player.Commands.Builder()
+                                    .addAllCommands()
+                                    .build()
+                            )
+                            .build()
+                },
+            )
             .build()
 
         exo.addListener(
