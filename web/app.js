@@ -2701,13 +2701,21 @@ function renderPlayingQueue(body = state.queueModalBody) {
   if (!body || !body.isConnected) return;
   const queue = state.playQueue || [];
   const mode = PLAY_MODES.find((item) => item.key === state.playMode) || PLAY_MODES[0];
+  const hasLocal = queue.some((entry) => entry.kind === "library");
   body.replaceChildren(
     el(
       "div",
       { class: "playing-queue-head" },
       el("span", { text: `${queue.length} 首 · ${mode.label}播放` }),
       el("span", { text: state.playIndex >= 0 ? `第 ${state.playIndex + 1} 首正在播放` : "尚未开始播放" })
-    )
+    ),
+    // 曲库点播是整库入队（主流 App 通行做法），标一句说明免得被当成“多出来的歌”
+    hasLocal
+      ? el("p", {
+          class: "playing-queue-hint",
+          text: "「本地」歌曲来自曲库点播时自动带入的整库队列，不需要的可在下方逐条移除或一键清空。",
+        })
+      : null
   );
   if (!queue.length) {
     body.append(

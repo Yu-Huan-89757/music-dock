@@ -922,6 +922,7 @@ body.player-open .selection-bar { bottom: 108px; }
   color: var(--muted); font-size: 12px;
 }
 .playing-queue-list { max-height: min(52dvh, 420px); overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+.playing-queue-hint { margin: 0 0 8px; color: var(--faint); font-size: 11.5px; line-height: 1.7; }
 .playing-queue-empty { padding: 34px 6px; text-align: center; color: var(--faint); font-size: 12.5px; line-height: 1.7; }
 .folder-info { display: flex; flex-direction: column; gap: 14px; }
 .folder-hint { margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.85; }
