@@ -284,7 +284,9 @@ def create_app() -> FastAPI:
                     "GET",
                     target.url,
                     headers=headers,
-                    timeout=httpx.Timeout(60.0, connect=15.0, read=60.0),
+                    # read 超时按「到下一段数据的间隔」计，流式转发不受影响；
+                    # 收紧总时长，坏直链尽快暴露，别让播放器干等半分钟。
+                    timeout=httpx.Timeout(30.0, connect=8.0, read=12.0),
                 )
                 upstream = await client.send(upstream_request, stream=True)
                 content_type = (upstream.headers.get("content-type") or "").lower()

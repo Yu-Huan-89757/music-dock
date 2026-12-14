@@ -466,7 +466,7 @@ function bindGlobalEvents() {
     }
   });
   engine.on("error", () => {
-    if (state.playing) toast("试听失败", "这个音源暂时取不到可播放地址，下载后仍可本地播放。", "error");
+    if (state.playing) toast("这首歌暂时放不了", "已自动尝试下一首；老放不了就换个音源，或下载后本地播放。", "error", 5200);
   });
 
   document.addEventListener("keydown", (event) => {
@@ -2203,21 +2203,35 @@ function openFullPlayer() {
 
 /* ---------- 播放器 ---------- */
 
-async function playTrack(track) {
+function playTrack(track) {
   if (state.playing?.uid === track.uid) {
     togglePlayback();
     return;
   }
-  state.playing = { ...track, kind: "preview" };
+  // 搜索行点 ▶：整份搜索结果按当前排序进队列、从点击的这首开始播。
+  // 之前是 engine.load 单曲加载，不带元数据——原生队列里就是「未知曲目」，
+  // 下一曲也切不动；整列入队后通知栏歌名、队列、自动跳歌全都正常。
+  const tracks = visibleResults();
+  const entries = tracks.map(previewQueueItem);
+  const index = Math.max(0, tracks.findIndex((item) => item.uid === track.uid));
+  const entry = entries[index];
+  state.playQueue = entries;
+  state.playIndex = index;
+  state.playing = { ...entry, kind: "preview" };
   ambientPulse();
   resetLyrics();
   if (lyricsVisible()) loadLyrics();
-  syncPlayerChrome(track, "试听");
-  await engine.load(`/api/preview/${encodeURIComponent(track.uid)}`);
-  try {
-    await engine.play();
-  } catch {
-    toast("试听加载失败", "这个音源暂时没有可播放地址，先下载再播放也可以。", "error");
+  syncPlayerChrome(track, "在线");
+
+  if (typeof engine.loadQueue === "function") {
+    pushNativeQueue(index)
+      .then(() => engine.play())
+      .catch(() => toast("播放失败", "音源不可用。", "error"));
+  } else {
+    engine
+      .load(entry.url)
+      .then(() => engine.play())
+      .catch(() => toast("播放失败", "音源不可用。", "error"));
   }
   renderResults();
 }

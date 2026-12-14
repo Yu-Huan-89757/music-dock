@@ -105,6 +105,14 @@ class PlaybackService : MediaSessionService() {
                     // 单条音源失效（502/防盗链/地区限制）不卡住整个队列：
                     // 自动跳到下一首继续；连跳次数到达队列长度就停，
                     // 避免整队都是坏歌时无限打转。
+                    // 同时推 error 事件给前端——否则用户点播放后界面
+                    // 一片寂静，看起来像「点了没反应」。
+                    PlaybackBridge.pushState(
+                        event = "error",
+                        positionMs = 0,
+                        durationMs = 0,
+                        playing = false,
+                    )
                     val current = player ?: return
                     if (errorStreak >= current.mediaItemCount) {
                         errorStreak = 0
