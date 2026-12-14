@@ -67,10 +67,9 @@ class MainActivity : ComponentActivity() {
 
         ensureAudioReadPermission()
 
-        // 调试包开 WebView 远程调试（chrome://inspect），发布包保持关闭
-        if (applicationInfo.packageName.endsWith(".debug")) {
-            WebView.setWebContentsDebuggingEnabled(true)
-        }
+        // WebView 远程调试（chrome://inspect）。播放/调试排障都靠它，
+        // 只暴露本机页面，风险可控，不再区分 debug/release 包。
+        WebView.setWebContentsDebuggingEnabled(true)
 
         ServerService.start(this)
 

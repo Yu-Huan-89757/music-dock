@@ -274,7 +274,7 @@ def create_app() -> FastAPI:
             try:
                 target = await asyncio.wait_for(
                     source.resolve(client, track, prefer_lossless=prefer_lossless),
-                    timeout=20,
+                    timeout=10,
                 )
                 headers = dict(target.headers or {})
                 range_header = request.headers.get("range")

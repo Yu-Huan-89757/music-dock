@@ -67,7 +67,17 @@ class AudiusSource(MusicSource):
     async def resolve(
         self, client: httpx.AsyncClient, track: Track, prefer_lossless: bool = True
     ) -> AudioTarget:
+        from ..http import probe_audio
+
         url = f"{_API}/tracks/{track.source_id}/stream?app_name={_APP}"
+        # 流地址可能被网络环境拒掉（403 文本页），先探测，别让播放器
+        # 去加载一条注定播不了的地址，白等十几秒。
+        try:
+            info = await probe_audio(client, url, timeout=10.0)
+        except Exception:
+            info = {}
+        if not info.get("ok"):
+            raise SourceError("Audius 音源在当前网络不可用，可换其他音源或稍后再试")
         return AudioTarget(
             url=url,
             ext="mp3",

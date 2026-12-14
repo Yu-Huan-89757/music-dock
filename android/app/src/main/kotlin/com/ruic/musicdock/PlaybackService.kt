@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
@@ -24,6 +25,9 @@ class PlaybackService : MediaSessionService() {
     private var player: ExoPlayer? = null
     private var session: MediaSession? = null
     private val handler = Handler(Looper.getMainLooper())
+
+    /** 连续加载失败计数：自动跳歌的上限，防止整队坏歌时无限打转。 */
+    private var errorStreak = 0
 
     private val ticker = object : Runnable {
         override fun run() {
@@ -79,6 +83,8 @@ class PlaybackService : MediaSessionService() {
         exo.addListener(
             object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    // 装载成功意味着这条音源是好的，重置连续失败计数
+                    if (playbackState == Player.STATE_READY) errorStreak = 0
                     // 队列播到最后一首结束时才通知前端收起播放器；
                     // 中间曲目结束会由 onMediaItemTransition 自动切到下一首。
                     if (
@@ -95,7 +101,26 @@ class PlaybackService : MediaSessionService() {
                     }
                 }
 
+                override fun onPlayerError(error: PlaybackException) {
+                    // 单条音源失效（502/防盗链/地区限制）不卡住整个队列：
+                    // 自动跳到下一首继续；连跳次数到达队列长度就停，
+                    // 避免整队都是坏歌时无限打转。
+                    val current = player ?: return
+                    if (errorStreak >= current.mediaItemCount) {
+                        errorStreak = 0
+                        return
+                    }
+                    errorStreak += 1
+                    if (current.hasNextMediaItem()) {
+                        current.seekToNextMediaItem()
+                        current.prepare()
+                        current.play()
+                    }
+                }
+
                 override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    // 用户手动切歌视为重新开始，清掉失败连击
+                    errorStreak = 0
                     // 通知栏/锁屏点了上一曲/下一曲，或自动续播切歌时，
                     // 把新曲目同步回前端迷你播放器。
                     val index = exo.currentMediaItemIndex

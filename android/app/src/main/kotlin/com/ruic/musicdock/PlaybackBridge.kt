@@ -135,13 +135,24 @@ object PlaybackBridge {
     /**
      * 上一曲/下一曲交给 Media3：这样通知栏、锁屏、蓝牙按键和前端看到的是
      * 同一份队列状态，随机/循环模式也由播放器自己处理，不需要重推队列。
+     *
+     * 切完必须 prepare + play：上一条加载失败后播放器停在 IDLE，
+     * 只 seek 不会装载新曲目，表现为「点了下一首没反应」。
      */
     fun skipNext() = withController { controller ->
-        if (controller.hasNextMediaItem()) controller.seekToNextMediaItem()
+        if (controller.hasNextMediaItem()) {
+            controller.seekToNextMediaItem()
+            if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
+            controller.play()
+        }
     }
 
     fun skipPrevious() = withController { controller ->
-        if (controller.hasPreviousMediaItem()) controller.seekToPreviousMediaItem()
+        if (controller.hasPreviousMediaItem()) {
+            controller.seekToPreviousMediaItem()
+            if (controller.playbackState == Player.STATE_IDLE) controller.prepare()
+            controller.play()
+        }
     }
 
     fun stop() = withController { controller ->

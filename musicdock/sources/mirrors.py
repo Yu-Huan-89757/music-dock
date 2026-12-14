@@ -30,6 +30,9 @@ _GD_HEADERS = {
 # 直链有有效期，缓存几分钟即可，避免重复解析触发镜像限流。
 _CACHE_TTL = 360
 _cache: dict[str, tuple[float, AudioTarget]] = {}
+# 失败短缓存：镜像限流/抖动时别每次点播放都去撞，撞得越勤限得越死
+_FAIL_TTL = 90
+_fail_cache: dict[str, float] = {}
 _lock = asyncio.Semaphore(1)
 _enabled = MIRRORS_ENABLED
 
@@ -54,15 +57,31 @@ def _cached(song_id: str) -> AudioTarget | None:
     return target
 
 
+def _recently_failed(song_id: str) -> bool:
+    at = _fail_cache.get(song_id)
+    if at is None:
+        return False
+    if time.time() - at > _FAIL_TTL:
+        _fail_cache.pop(song_id, None)
+        return False
+    return True
+
+
 async def resolve_netease_lossless(
     client: httpx.AsyncClient, song_id: str
 ) -> AudioTarget | None:
-    """从 GD 音乐台取网易云 FLAC。失败返回 None，由调用方回落。"""
+    """从 GD 音乐台取网易云 FLAC。失败返回 None，由调用方回落。
+
+    返回前用 probe_audio 实测直链：镜像上挂着的过期/防盗链地址会
+    返回 403 文本页，不验证的话预览和下载都会拿到一条播不了的 URL。
+    """
     if not _enabled:
         return None
     hit = _cached(song_id)
     if hit:
         return hit
+    if _recently_failed(song_id):
+        return None
 
     # 镜像对并发很敏感，串行化并保留退避。
     async with _lock:
@@ -83,7 +102,7 @@ async def resolve_netease_lossless(
                     },
                     headers=_GD_HEADERS,
                     attempts=2,
-                    timeout=15.0,
+                    timeout=8.0,
                 )
                 if response.status_code in {429, 503}:
                     await asyncio.sleep(2.0 * (attempt + 1))
@@ -106,12 +125,21 @@ async def resolve_netease_lossless(
                     provider="GD 音乐台 · 公开镜像",
                 )
                 if ext == "flac":
+                    # 直链验证：403 文本页/过期页直接判死，回落官方接口
+                    try:
+                        info = await probe_audio(client, url, headers=target.headers, timeout=10.0)
+                    except Exception:
+                        info = {}
+                    if not info.get("ok"):
+                        continue
+                    _fail_cache.pop(song_id, None)
                     _cache[song_id] = (time.time(), target)
                     return target
             except (FetchError, ValueError, TypeError):
                 if attempt == 0:
                     await asyncio.sleep(1.5)
                 continue
+    _fail_cache[song_id] = time.time()
     return None
 
 
