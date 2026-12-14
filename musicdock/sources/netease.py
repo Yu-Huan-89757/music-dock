@@ -92,6 +92,22 @@ class NeteaseSource(MusicSource):
             if mirror:
                 return mirror
 
+        official = await self._resolve_official(client, track)
+        if official:
+            return official
+
+        # 官方链路拿不到（VIP 歌曲未登录时常见），退回公开镜像兜底。
+        # 否则会出现「下载能成（走了镜像）、试听却失败」的不一致体验。
+        if mirror_available():
+            mirror = await resolve_netease_lossless(client, track.source_id)
+            if mirror:
+                return mirror
+        raise SourceError("这首在网易云暂时没有可公开访问的音频（可能需要会员）")
+
+    async def _resolve_official(
+        self, client: httpx.AsyncClient, track: Track
+    ) -> AudioTarget | None:
+        """官方两条公开路径：播放地址接口 320K → 外链 128K；都拿不到返回 None。"""
         # 官方播放地址：未登录一般给到 320K
         try:
             payload = await fetch_json(
@@ -136,7 +152,7 @@ class NeteaseSource(MusicSource):
                 )
         except Exception:
             pass
-        raise SourceError("这首在网易云暂时没有可公开访问的音频（可能需要会员）")
+        return None
 
     async def lyrics(
         self, client: httpx.AsyncClient, track: Track
