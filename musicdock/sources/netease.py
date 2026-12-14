@@ -87,7 +87,9 @@ class NeteaseSource(MusicSource):
     async def resolve(
         self, client: httpx.AsyncClient, track: Track, prefer_lossless: bool = True
     ) -> AudioTarget:
-        if prefer_lossless and mirror_available():
+        mirror_tried = False
+        if mirror_available():
+            mirror_tried = True
             mirror = await resolve_netease_lossless(client, track.source_id)
             if mirror:
                 return mirror
@@ -98,7 +100,7 @@ class NeteaseSource(MusicSource):
 
         # 官方链路拿不到（VIP 歌曲未登录时常见），退回公开镜像兜底。
         # 否则会出现「下载能成（走了镜像）、试听却失败」的不一致体验。
-        if mirror_available():
+        if mirror_available() and not mirror_tried:
             mirror = await resolve_netease_lossless(client, track.source_id)
             if mirror:
                 return mirror

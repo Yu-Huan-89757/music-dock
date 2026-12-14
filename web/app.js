@@ -365,6 +365,7 @@ function bindGlobalEvents() {
   $("#playerToggle").addEventListener("click", togglePlayback);
   $("#playerClose").addEventListener("click", closePlayer);
   $("#playerLyrics").addEventListener("click", toggleLyrics);
+  $("#playerDownload").addEventListener("click", downloadCurrentTrack);
   initLyricsDrag();
   $("#playerSeek").addEventListener("input", (event) => {
     const duration = engine.duration;
@@ -934,6 +935,34 @@ function renderResults() {
   const fragment = document.createDocumentFragment();
   visibleResults().forEach((track, index) => fragment.append(trackRow(track, index)));
   container.append(fragment);
+  applyTitleMarquee(container);
+}
+
+/**
+ * 歌名展示不全时自动滚动：溢出的标题包一层内联 span，
+ * 按溢出量做往返匀速滚动（带首尾停顿），没溢出的保持原样。
+ */
+function applyTitleMarquee(root = document) {
+  for (const node of root.querySelectorAll(".t-title")) {
+    const existing = node.querySelector(".marquee-inner");
+    if (existing) {
+      // 重渲染时先还原成纯文本，重新测量，避免包裹层叠加
+      existing.replaceWith(...existing.childNodes);
+      node.classList.remove("is-marquee");
+      node.style.removeProperty("--marquee-shift");
+      node.style.removeProperty("--marquee-dur");
+    }
+    const overflow = node.scrollWidth - node.clientWidth;
+    if (overflow <= 2) continue;
+    const inner = document.createElement("span");
+    inner.className = "marquee-inner";
+    while (node.firstChild) inner.append(node.firstChild);
+    node.append(inner);
+    node.classList.add("is-marquee");
+    // 尾部留 2em 间隔再折返，滚动时长随溢出量增长，保证可读
+    node.style.setProperty("--marquee-shift", `${overflow + 28}px`);
+    node.style.setProperty("--marquee-dur", `${(7 + overflow / 24).toFixed(1)}s`);
+  }
 }
 
 function resultHead() {
@@ -1220,9 +1249,16 @@ async function enqueueTracks(tracks) {
         quality: state.quality,
       }),
     });
+    const skipped = payload.skipped || [];
+    if (!payload.count && skipped.length) {
+      toast("都已经在曲库里", `${skipped.length} 首下载过且文件还在，未重复下载。`, "info", 3600);
+      return;
+    }
     toast(
       `已加入队列`,
-      `${payload.count} 首 · ${state.quality === "lossless" ? "无损优先" : state.quality === "standard" ? "标准音质" : "最高音质"}`,
+      `${payload.count} 首 · ${state.quality === "lossless" ? "无损优先" : state.quality === "standard" ? "标准音质" : "最高音质"}${
+        skipped.length ? ` · 跳过已下载 ${skipped.length} 首` : ""
+      }`,
       "success"
     );
     ambientPulse();
@@ -1230,6 +1266,24 @@ async function enqueueTracks(tracks) {
   } catch (error) {
     toast("加入队列失败", error.message, "error");
   }
+}
+
+/** 播放页的当前曲目能否下载：只认带真实音源 id 的在线曲目。 */
+function isDownloadableEntry(entry) {
+  if (!entry || entry.kind !== "preview") return false;
+  const uid = String(entry.uid || "");
+  // preview:N 是界面重建时编的占位 id，后端认不出来，不能拿去下载
+  return Boolean(uid) && !uid.startsWith("library:") && !uid.startsWith("native:") && !/^preview:\d+$/.test(uid);
+}
+
+/** 播放页下载按钮：把当前在线曲目加入下载队列（后端自带去重）。 */
+function downloadCurrentTrack() {
+  const entry = state.playing;
+  if (!isDownloadableEntry(entry)) {
+    toast("已经是本地歌曲", "这首在曲库里，不需要再下载。", "info");
+    return;
+  }
+  enqueueTracks([{ uid: entry.uid }]);
 }
 
 function connectEvents() {
@@ -1596,6 +1650,7 @@ function renderLibrary() {
     );
     container.append(row);
   }
+  applyTitleMarquee(container);
 }
 
 function coverFilename(header, fallback) {
@@ -2105,6 +2160,9 @@ function syncPlayerChrome(track, badge) {
   $("#playerTitle").textContent = track.title;
   $("#playerArtist").textContent = track.artist_text;
   $("#playerBadge").textContent = badge;
+  // 下载按钮只对「真有音源 id 的在线曲目」显示；本地曲目和界面重建的
+  // 占位条目（preview:0 这类假 uid，后端认不出来）都不显示
+  $("#playerDownload").hidden = !isDownloadableEntry(track);
 
   // 手机端迷你播放器与全屏播放器共用同一份信息
   $("#miniTitle").textContent = track.title;
@@ -2702,21 +2760,25 @@ function renderPlayingQueue(body = state.queueModalBody) {
   const queue = state.playQueue || [];
   const mode = PLAY_MODES.find((item) => item.key === state.playMode) || PLAY_MODES[0];
   const hasLocal = queue.some((entry) => entry.kind === "library");
-  body.replaceChildren(
+  // 曲库点播是整库入队（主流 App 通行做法），标一句说明免得被当成“多出来的歌”。
+  // 注意 replaceChildren 不能收到 null：DOM 会把 null 转成字面文字渲染出来。
+  const children = [
     el(
       "div",
       { class: "playing-queue-head" },
       el("span", { text: `${queue.length} 首 · ${mode.label}播放` }),
       el("span", { text: state.playIndex >= 0 ? `第 ${state.playIndex + 1} 首正在播放` : "尚未开始播放" })
     ),
-    // 曲库点播是整库入队（主流 App 通行做法），标一句说明免得被当成“多出来的歌”
-    hasLocal
-      ? el("p", {
-          class: "playing-queue-hint",
-          text: "「本地」歌曲来自曲库点播时自动带入的整库队列，不需要的可在下方逐条移除或一键清空。",
-        })
-      : null
-  );
+  ];
+  if (hasLocal) {
+    children.push(
+      el("p", {
+        class: "playing-queue-hint",
+        text: "「本地」歌曲来自曲库点播时自动带入的整库队列，不需要的可在下方逐条移除或一键清空。",
+      })
+    );
+  }
+  body.replaceChildren(...children);
   if (!queue.length) {
     body.append(
       el("p", {

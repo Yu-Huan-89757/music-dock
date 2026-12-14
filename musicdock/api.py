@@ -259,58 +259,80 @@ def create_app() -> FastAPI:
 
     @app.get("/api/preview/{uid:path}")
     async def preview(request: Request, uid: str):
-        """试听代理：替浏览器补上 Referer/Range，避免第三方直链防盗链。"""
+        """试听代理：替浏览器补上 Referer/Range，避免第三方直链防盗链。
+
+        无损/高码率优先；打开上游流时顺手验证可播放性（HTTP 状态与内容类型），
+        播不了自动降级重试另一条链路，最大程度避免「点播放没反应」。
+        """
         track = _require_track(request, uid)
         source = get_source(track.source)
-        client = make_client()
-        upstream = None
-        try:
-            target = await asyncio.wait_for(
-                source.resolve(client, track, prefer_lossless=False), timeout=20
-            )
-            headers = dict(target.headers or {})
-            range_header = request.headers.get("range")
-            if range_header:
-                headers["Range"] = range_header
-            upstream_request = client.build_request(
-                "GET",
-                target.url,
-                headers=headers,
-                timeout=httpx.Timeout(60.0, connect=15.0, read=60.0),
-            )
-            upstream = await client.send(upstream_request, stream=True)
-            if upstream.status_code >= 400:
-                raise HTTPException(
-                    status_code=502,
-                    detail=f"试听源返回 HTTP {upstream.status_code}",
+
+        async def open_stream(prefer_lossless: bool):
+            """解析音源并打开上游流；不可播抛 HTTPException，失败时释放资源。"""
+            client = make_client()
+            upstream = None
+            try:
+                target = await asyncio.wait_for(
+                    source.resolve(client, track, prefer_lossless=prefer_lossless),
+                    timeout=20,
                 )
-            passthrough = {}
-            for key in ("content-type", "content-length", "content-range", "accept-ranges", "cache-control"):
-                value = upstream.headers.get(key)
-                if value:
-                    passthrough[key] = value
-
-            async def body():
-                try:
-                    async for chunk in upstream.aiter_raw():
-                        yield chunk
-                finally:
+                headers = dict(target.headers or {})
+                range_header = request.headers.get("range")
+                if range_header:
+                    headers["Range"] = range_header
+                upstream_request = client.build_request(
+                    "GET",
+                    target.url,
+                    headers=headers,
+                    timeout=httpx.Timeout(60.0, connect=15.0, read=60.0),
+                )
+                upstream = await client.send(upstream_request, stream=True)
+                content_type = (upstream.headers.get("content-type") or "").lower()
+                if upstream.status_code >= 400 or content_type.startswith("text/"):
+                    # 404/403 防盗链，或镜像返回了过期 HTML 页：当作不可播
+                    raise HTTPException(
+                        status_code=502,
+                        detail=f"试听源不可播放（HTTP {upstream.status_code} · {content_type or '无类型'}）",
+                    )
+                passthrough = {}
+                for key in ("content-type", "content-length", "content-range", "accept-ranges", "cache-control"):
+                    value = upstream.headers.get(key)
+                    if value:
+                        passthrough[key] = value
+                return client, upstream, passthrough
+            except BaseException:
+                if upstream is not None:
                     await upstream.aclose()
-                    await client.aclose()
+                await client.aclose()
+                raise
 
-            return StreamingResponse(
-                body(), status_code=upstream.status_code, headers=passthrough
-            )
-        except HTTPException:
-            if upstream is not None:
+        last_error: Exception | None = None
+        opened = None
+        # 先试无损/高码率链路，不可播再降级到普通链路
+        for prefer_lossless in (True, False):
+            try:
+                opened = await open_stream(prefer_lossless)
+                break
+            except HTTPException as exc:
+                last_error = exc
+            except Exception as exc:
+                last_error = exc
+
+        if opened is None:
+            detail = str(last_error) if last_error else "这首暂时没有可播放的音源"
+            raise HTTPException(status_code=502, detail=detail)
+
+        client, upstream, passthrough = opened
+
+        async def body():
+            try:
+                async for chunk in upstream.aiter_raw():
+                    yield chunk
+            finally:
                 await upstream.aclose()
-            await client.aclose()
-            raise
-        except Exception as exc:
-            if upstream is not None:
-                await upstream.aclose()
-            await client.aclose()
-            raise HTTPException(status_code=502, detail=str(exc)) from exc
+                await client.aclose()
+
+        return StreamingResponse(body(), status_code=upstream.status_code, headers=passthrough)
 
     @app.post("/api/downloads")
     async def enqueue_downloads(request: Request, payload: DownloadRequest):
@@ -327,8 +349,8 @@ def create_app() -> FastAPI:
                 tracks.append(track)
         if not tracks:
             raise HTTPException(status_code=404, detail="搜索结果已过期，请重新搜索")
-        jobs = manager.enqueue(tracks, payload.quality)
-        return {"jobs": jobs, "count": len(jobs)}
+        jobs, skipped = manager.enqueue(tracks, payload.quality)
+        return {"jobs": jobs, "count": len(jobs), "skipped": skipped}
 
     @app.get("/api/downloads")
     async def download_snapshot(request: Request):

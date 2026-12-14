@@ -150,9 +150,20 @@ class DownloadManager:
 
     # ---------- 对外接口 ----------
 
-    def enqueue(self, tracks: Iterable[Track], quality_pref: str = "lossless") -> list[dict]:
+    def enqueue(
+        self, tracks: Iterable[Track], quality_pref: str = "lossless"
+    ) -> tuple[list[dict], list[str]]:
+        """入队下载任务，返回 (新建/复用任务列表, 跳过的歌名列表)。
+
+        去重规则：
+        1. 同一首歌正在排队或下载中 → 复用已有任务；
+        2. 曲库里已有这首歌的文件（uid 相同且文件还在）→ 跳过，
+           除非明确要无损而曲库里只有有损（视为升级音质，允许重下）；
+        3. 曲库记录存在但文件已丢失 → 允许重新下载。
+        """
         quality_pref = quality_pref if quality_pref in {"lossless", "best", "standard"} else "lossless"
         created: list[DownloadJob] = []
+        skipped: list[str] = []
         for track in tracks:
             existing = next(
                 (job for job in self.jobs.values() if job.track.uid == track.uid and job.active),
@@ -161,12 +172,18 @@ class DownloadManager:
             if existing:
                 created.append(existing)
                 continue
+            in_library = self.library.find_uid(track.uid)
+            if in_library and in_library.get("exists", True):
+                wants_upgrade = quality_pref == "lossless" and in_library.get("quality") != "flac"
+                if not wants_upgrade:
+                    skipped.append(track.title)
+                    continue
             job = DownloadJob(track=track, quality_pref=quality_pref)
             self.jobs[job.id] = job
             self.queue.put_nowait(job)
             created.append(job)
             self._emit({"type": "job", "job": job.to_dict()})
-        return [job.to_dict() for job in created]
+        return [job.to_dict() for job in created], skipped
 
     def cancel(self, job_id: str) -> bool:
         job = self.jobs.get(job_id)

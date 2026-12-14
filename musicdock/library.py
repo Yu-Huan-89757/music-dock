@@ -152,6 +152,21 @@ class Library:
             rows = conn.execute(sql, params).fetchall()
         return [self._row(row) for row in rows if row]
 
+    def find_uid(self, uid: str) -> dict[str, Any] | None:
+        """按音源 uid 查曲库记录，用于判断「这首歌是否已经下载过」。
+
+        返回的记录带 exists（文件是否还在磁盘上）：文件已丢失时，
+        调用方应该允许重新下载而不是误判成重复。
+        """
+        if not uid:
+            return None
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM downloads WHERE uid = ? ORDER BY id DESC LIMIT 1",
+                (uid,),
+            ).fetchone()
+        return self._row(row)
+
     def delete(self, item_id: int) -> dict[str, Any] | None:
         item = self.get(item_id)
         if not item:
